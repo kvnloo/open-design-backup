@@ -95,6 +95,7 @@ export function attachQuit(
   }
   function resume(): void {
     clearIntent();
+    runtime.reports?.pause(false);
     login?.resume();
   }
   function canRequest(): boolean {
@@ -105,11 +106,15 @@ export function attachQuit(
     intent = "restart";
     try { app.quit(); } catch { resume(); }
   });
+  const pause = (): void => runtime.reports?.pause(true);
+  win.on("close", pause);
+  app.on("before-quit", pause);
   guardClose(win, runtime, until => { flushUntil = until; begin(false); }, resume, () => typeof intent === "object");
 
   function begin(system: boolean, discard = false): void {
     if (getState().quit.phase === "Terminated") return;
     if (system && fast) return;
+    runtime.reports?.pause(true);
     if (system) clearIntent();
     if (system || !closing) {
       fast = system;
@@ -141,6 +146,7 @@ export function attachQuit(
   app.on("window-all-closed", allClosed);
   app.on("will-quit", willQuit);
   win.once("closed", () => {
+    app.off("before-quit", pause);
     restartRequests.delete(win);
     if (closing) return;
     clearIntent();
@@ -216,11 +222,13 @@ export function attachQuit(
         intent = undefined;
       } catch {
         clearIntent();
+        runtime.reports?.record("update.install");
         installFailed = true;
       }
     } else clearIntent();
     // Resolve the install decision before waiting for the updater's finally.
     // Ordinary quit also aborts preparations in any retired account window.
+    runtime.reports?.finish(ok && terminated);
     await within(drainUpdates(), 2500);
     clearTimeout(deadline);
     if (!ok || !terminated) app.exit(1);

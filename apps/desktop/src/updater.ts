@@ -100,12 +100,14 @@ export async function checkForUpdate(
   let staged: Staged | undefined;
   let prepared: Prepared | undefined;
   let installed = false;
+  let phase: "update.stage" | "update.prepare" | "update.expired" | undefined;
   try {
     // The shell already holds the single-instance lock. Never sweep again
     // during account switches, when another window could still be staging.
     const parent = runtime.dataRootDir;
     await (sweep ??= cleanUpdateStaging(parent).catch(() => {}));
     if (!available()) return;
+    phase = "update.stage";
     staged = await stageUpdate(feed, target, parent, abort.signal, item => {
       if (!available() || runtime.policy.revokedShellVersions.includes(item.version)) return false;
       // Each verified per-target manifest lists exactly one complete release.
@@ -116,9 +118,12 @@ export async function checkForUpdate(
       return runtime.getState().updater.effectiveArch === item.arch;
     });
     if (!available()) return;
+    phase = undefined;
     if (!staged) return await notice("暂无可用更新。", "No updates available.");
+    phase = "update.prepare";
     prepared = await prepareInstall(staged, target, runtime.manifest.signing.appleTeamId, abort.signal);
     if (!available()) return;
+    phase = undefined;
     const zh = app.getLocale().startsWith("zh");
     const choice = await dialog.showMessageBox(win, {
       signal: abort.signal, type: "info", defaultId: 0, cancelId: 0,
@@ -126,10 +131,15 @@ export async function checkForUpdate(
       buttons: zh ? ["稍后", "重启并更新"] : ["Later", "Restart and update"],
     });
     if (choice.response !== 1 || !available()) return;
+    phase = "update.expired";
     checkReleaseTime(staged.item);
+    phase = undefined;
     installed = await quit(prepared.install);
   } catch {
-    if (!abort.signal.aborted) console.warn("Desktop update unavailable");
+    if (!abort.signal.aborted) {
+      runtime.reports?.record(phase);
+      console.warn("Desktop update unavailable");
+    }
     await notice("检查更新失败，请稍后重试。", "Update check failed. Try again later.").catch(() => {});
   } finally {
     automatic.delete(win);
